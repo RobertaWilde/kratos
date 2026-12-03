@@ -151,6 +151,25 @@ func (e *HookExecutor) PostLoginHook(
 		return err
 	}
 
+	// Rotate the session identity after authentication succeeded. The session
+	// credential that was presented with the login flow (which an attacker
+	// could have pre-planted for session fixation, or the AAL1 session being
+	// upgraded to AAL2) is replaced by a brand-new session ID/token and
+	// revoked immediately. This is the single choke point shared by the
+	// password, OIDC and MFA-upgrade login paths. A rotation failure aborts
+	// the login before any new credential is issued.
+	if e.d.Config().SessionRotationEnabled(ctx) {
+		rotationOpts := make([]session.RotateOption, 0, 1)
+		if e.d.Config().SessionRotationRevokeOtherSessions(ctx) {
+			rotationOpts = append(rotationOpts, session.WithRevokeOtherSessions())
+		}
+		rotated, err := e.d.SessionManager().RotateSession(ctx, r, s, rotationOpts...)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		s = rotated
+	}
+
 	c := e.d.Config()
 	// Verify the redirect URL before we do any other processing.
 	returnTo, err := redir.SecureRedirectTo(r,

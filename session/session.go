@@ -283,6 +283,30 @@ func NewInactiveSession() *Session {
 	}
 }
 
+// CloneForRotation returns a copy of the session that carries the
+// authenticated state (identity, AAL, authentication methods, timestamps
+// and expiry) but a freshly minted session identity: a new primary key,
+// session token and logout token. Persisting the clone therefore inserts a
+// brand-new sessions row instead of updating the row that was presented with
+// the authentication request.
+//
+// Device history is intentionally not copied: the rotated session is a new
+// session and starts with the device observed on the rotating request (call
+// SetSessionDeviceInformation on the returned clone). The old session row,
+// including its device history, is retained (and revoked) for auditing.
+func (s *Session) CloneForRotation() *Session {
+	rotated := *s
+	rotated.ID = x.NewUUID()
+	rotated.Token = x.OrySessionToken + randx.MustString(32, randx.AlphaNum)
+	rotated.LogoutToken = x.OryLogoutToken + randx.MustString(32, randx.AlphaNum)
+	rotated.Active = true
+	rotated.CreatedAt = time.Time{}
+	rotated.UpdatedAt = time.Time{}
+	rotated.Devices = nil
+	rotated.Tokenized = ""
+	return &rotated
+}
+
 func (s *Session) SetSessionDeviceInformation(r *http.Request) {
 	device := Device{
 		SessionID:  s.ID,

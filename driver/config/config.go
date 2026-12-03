@@ -99,6 +99,8 @@ const (
 	ViperKeySessionName                                      = "session.cookie.name"
 	ViperKeySessionPath                                      = "session.cookie.path"
 	ViperKeySessionPersistentCookie                          = "session.cookie.persistent"
+	ViperKeySessionRotationEnabled                           = "session.rotation.enabled"
+	ViperKeySessionRotationRevokeOtherSessions               = "session.rotation.revoke_other_sessions"
 	ViperKeySessionTokenizerTemplates                        = "session.whoami.tokenizer.templates"
 	ViperKeySessionWhoAmIAAL                                 = "session.whoami.required_aal"
 	ViperKeySessionWhoAmICaching                             = "feature_flags.cacheable_sessions"
@@ -1056,6 +1058,23 @@ func (p *Config) OrganizationSessionLifespan(ctx context.Context, orgID uuid.UUI
 
 func (p *Config) SessionPersistentCookie(ctx context.Context) bool {
 	return p.GetProvider(ctx).Bool(ViperKeySessionPersistentCookie)
+}
+
+// SessionRotationEnabled reports whether Kratos rotates the session identity
+// (new session ID and token) after a successful password, OIDC or MFA login
+// and immediately revokes the session presented with the login request. It
+// defaults to enabled to prevent session fixation.
+func (p *Config) SessionRotationEnabled(ctx context.Context) bool {
+	return p.GetProvider(ctx).BoolF(ViperKeySessionRotationEnabled, true)
+}
+
+// SessionRotationRevokeOtherSessions reports whether a successful rotated
+// login should additionally revoke every other active session of the identity
+// (concurrent-login / single-session control). It defaults to false so that
+// Kratos keeps supporting multiple concurrent devices and sessions; the
+// predecessor session presented by the login request is always revoked.
+func (p *Config) SessionRotationRevokeOtherSessions(ctx context.Context) bool {
+	return p.GetProvider(ctx).BoolF(ViperKeySessionRotationRevokeOtherSessions, false)
 }
 
 func (p *Config) SelfServiceBrowserAllowedReturnToDomains(ctx context.Context) (us []url.URL) {

@@ -122,6 +122,16 @@ type Manager interface {
 	// Also regenerates CSRF tokens due to assumed principal change.
 	UpsertAndIssueCookie(context.Context, http.ResponseWriter, *http.Request, *Session) error
 
+	// RotateSession performs session rotation after a successful authentication
+	// event (password, OIDC or MFA upgrade). It mints a new session identity
+	// (new ID, token and logout token) carrying the authenticated state of
+	// current, atomically persists the rotated session and immediately revokes
+	// the predecessor session credential presented by the request. With
+	// WithRevokeOtherSessions it also revokes all other active sessions of the
+	// identity (concurrent-login control). On failure the transaction is rolled
+	// back and an error is returned without issuing a replacement session.
+	RotateSession(ctx context.Context, r *http.Request, current *Session, opts ...RotateOption) (*Session, error)
+
 	// IssueCookie issues a cookie for the given session.
 	//
 	// Also regenerates CSRF tokens due to assumed principal change.

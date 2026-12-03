@@ -3049,6 +3049,26 @@
           },
           "additionalProperties": false
         },
+        "rotation": {
+          "title": "Session Rotation After Authentication",
+          "description": "Controls session identity rotation after a successful password, OIDC or MFA-upgrade login. Rotation mints a new session ID and token and immediately revokes the session credential presented with the login request, preventing session fixation. The previous session is always invalidated; `revoke_other_sessions` additionally enforces single-session concurrent-login control.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "title": "Enable Session Rotation",
+              "description": "When enabled (the default), every successful login rotates the session identity and revokes the predecessor session. Set to false to keep the legacy behavior of reusing the session ID across refresh and AAL upgrades.",
+              "type": "boolean",
+              "default": true
+            },
+            "revoke_other_sessions": {
+              "title": "Revoke Other Concurrent Sessions",
+              "description": "When enabled, a rotated login revokes all other active sessions of the identity in addition to the predecessor session, enforcing a single active session per identity (concurrent-login control). When disabled (the default), other devices and sessions remain active, preserving multi-session compatibility.",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "earliest_possible_extend": {
           "title": "Earliest Possible Session Extension",
           "description": "Sets when a session can be extended. Settings this value to `24h` will prevent the session from being extended before until 24 hours before it expires. This setting prevents excessive writes to the database. We highly recommend setting this value.",

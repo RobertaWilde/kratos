@@ -337,7 +337,15 @@ func TestFlowLifecycle(t *testing.T) {
 					assert.NotEqual(t, cookies1[0].String(), cookies2[0].String())
 					assert.Equal(t, id1mail, gjson.Get(string(firstSession), "identity.traits.username").String())
 					assert.Equal(t, id1mail, gjson.Get(string(secondSession), "identity.traits.username").String())
-					assert.Equal(t, gjson.Get(string(secondSession), "id").String(), gjson.Get(string(firstSession), "id").String())
+					// Successful refresh rotates the session identity: the whoami
+					// session ID must change and the previous session must be
+					// revoked immediately (session-fixation protection).
+					firstSessionID := uuid.Must(uuid.FromString(gjson.Get(string(firstSession), "id").String()))
+					secondSessionID := uuid.Must(uuid.FromString(gjson.Get(string(secondSession), "id").String()))
+					assert.NotEqual(t, firstSessionID, secondSessionID)
+					oldSession, err := reg.SessionPersister().GetSession(ctx, firstSessionID, nil)
+					require.NoError(t, err)
+					assert.False(t, oldSession.Active, "the pre-refresh session must be revoked after rotation")
 				})
 			})
 		})

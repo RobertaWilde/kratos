@@ -38,6 +38,7 @@ const (
 	SessionChecked           semconv.Event = "SessionChecked"
 	SessionIssued            semconv.Event = "SessionIssued"
 	SessionLifespanExtended  semconv.Event = "SessionLifespanExtended"
+	SessionRotated           semconv.Event = "SessionRotated"
 	SessionRevoked           semconv.Event = "SessionRevoked"
 	SessionTokenizedAsJWT    semconv.Event = "SessionTokenizedAsJWT"
 	SettingsFailed           semconv.Event = "SettingsFailed"
@@ -442,6 +443,22 @@ func NewSessionRevoked(ctx context.Context, sessionID, identityID uuid.UUID) (st
 				semconv.AttributesFromContext(ctx),
 				semconv.AttrIdentityID(identityID),
 				attrSessionID(sessionID),
+			)...,
+		)
+}
+
+// NewSessionRotated is emitted when a successful authentication rotates the
+// session identity: a new session row/token replaces the predecessor session
+// (oldSessionID, uuid.Nil when the request carried no prior session) which is
+// revoked immediately.
+func NewSessionRotated(ctx context.Context, sessionID, identityID, oldSessionID uuid.UUID) (string, trace.EventOption) {
+	return SessionRotated.String(),
+		trace.WithAttributes(
+			append(
+				semconv.AttributesFromContext(ctx),
+				semconv.AttrIdentityID(identityID),
+				attrSessionID(sessionID),
+				otelattr.String("session.rotation.predecessor_id", oldSessionID.String()),
 			)...,
 		)
 }

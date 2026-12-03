@@ -865,7 +865,7 @@ func TestCompleteLogin(t *testing.T) {
 
 	t.Run("should be a new session with refresh flag", func(t *testing.T) {
 		identifier, pwd := x.NewUUID().String(), "password"
-		createIdentity(t.Context(), reg, t, identifier, pwd)
+		identity := createIdentity(t.Context(), reg, t, identifier, pwd)
 
 		browserClient := testhelpers.NewClientWithCookies(t)
 		f := testhelpers.InitializeLoginFlowViaBrowser(t, browserClient, publicTS, false, false, false, false)
@@ -883,7 +883,15 @@ func TestCompleteLogin(t *testing.T) {
 
 		require.Contains(t, res.Request.URL.Path, "return-ts", "%s", res.Request.URL.String())
 		assert.Equal(t, identifier, gjson.Get(body2, "identity.traits.subject").String(), "%s", body2)
-		assert.Equal(t, gjson.Get(body1, "id").String(), gjson.Get(body2, "id").String(), "%s\n\n%s\n", body1, body2)
+		// A refresh login rotates the session identity: the new session ID
+		// differs from the pre-refresh one and the old session is revoked.
+		firstSessionID := uuid.Must(uuid.FromString(gjson.Get(body1, "id").String()))
+		secondSessionID := uuid.Must(uuid.FromString(gjson.Get(body2, "id").String()))
+		assert.NotEqual(t, firstSessionID, secondSessionID, "%s\n\n%s\n", body1, body2)
+		oldSession, err := reg.SessionPersister().GetSession(t.Context(), firstSessionID, nil)
+		require.NoError(t, err)
+		assert.False(t, oldSession.Active, "the pre-refresh session must be revoked after rotation")
+		assert.Equal(t, identity.ID, oldSession.IdentityID)
 	})
 
 	t.Run("should login same identity regardless of identifier capitalization", func(t *testing.T) {
