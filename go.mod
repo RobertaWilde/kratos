@@ -101,6 +101,7 @@ require (
 	github.com/moby/moby/api v1.54.2
 	github.com/ory/dockertest/v4 v4.0.0-beta.4
 	github.com/ory/x v0.0.0-00010101000000-000000000000
+	modernc.org/sqlite v1.52.0
 )
 
 require (
@@ -184,7 +185,6 @@ require (
 	modernc.org/libc v1.72.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
-	modernc.org/sqlite v1.52.0 // indirect
 	mvdan.cc/sh/v3 v3.6.0 // indirect
 )
 
