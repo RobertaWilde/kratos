@@ -1,0 +1,18 @@
+{
+  "uid": "69531",
+  "harness": "Codex CLI",
+  "snapshotUrl": "https://github.com/RobertaWilde/kratos/commit/6d36285cba3ec2af7e35653a12ec3fa7c6aa26bf",
+  "harnessVersion": "codex-cli 0.167.2",
+  "operatingSystem": "Ubuntu 26.04.1 LTS",
+  "operatingSystemCell": [
+    "MacOS/Linux"
+  ],
+  "outputDirectory": "/home/dev/feedback/uid69531",
+  "wslDistro": "Ubuntu-26.04",
+  "B": {
+    "success": false,
+    "side": "B",
+    "error": "由于连接方在一段时间后没有正确答复或连接的主机没有反应，连接尝试失败。 · 错误代码： Wsl/Service/WSAETIMEDOUT",
+    "attempts": 6
+  }
+}
