@@ -4,12 +4,9 @@
 package password
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha1" //#nosec G505 -- sha1 is used for k-anonymity
 	"fmt"
-	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,8 +14,8 @@ import (
 
 	"github.com/arbovm/levenshtein"
 	"github.com/dgraph-io/ristretto/v2"
-	"github.com/hashicorp/go-retryablehttp"
 	"github.com/pkg/errors"
+	"golang.org/x/sync/singleflight"
 
 	"github.com/ory/herodot"
 	"github.com/ory/kratos/driver/config"
@@ -65,9 +62,31 @@ var (
 // Additionally passwords are being checked against Troy Hunt's
 // [haveibeenpwnd](https://haveibeenpwned.com/API/v2#SearchingPwnedPasswordsByRange) service to check if the
 // password has been breached in a previous data leak using k-anonymity.
+//
+// The breach check never uploads the full password hash. It follows a
+// prefix → suffix-set → hit-marker pipeline:
+//
+//  1. only the first hashPrefixLength hex characters of the hash (the
+//     prefix) are sent to the range endpoint,
+//  2. the returned suffix set is compared locally against the remaining
+//     suffix, which never leaves this process,
+//  3. a local hit is confirmed with a fresh range query before it is
+//     acted on, so stale or poisoned cache entries (false positives) do
+//     not block legitimate passwords.
 type DefaultPasswordValidator struct {
-	reg    validatorDependencies
-	hashes *ristretto.Cache[string, int64]
+	reg validatorDependencies
+
+	// suffixSets caches the suffix set returned for each queried prefix, so
+	// repeated checks sharing a prefix merge into a single round trip per
+	// TTL window.
+	suffixSets *ristretto.Cache[string, suffixSet]
+	// verdicts caches confirmed hit markers keyed by the full hash. The
+	// full hash is only ever used as a local cache key and is never sent
+	// anywhere.
+	verdicts *ristretto.Cache[string, breachVerdict]
+	// flights merges concurrent range queries for the same prefix into one
+	// upstream request.
+	flights singleflight.Group
 
 	minIdentifierPasswordDist            int
 	maxIdentifierPasswordSubstrThreshold float32
@@ -79,9 +98,19 @@ type validatorDependencies interface {
 }
 
 func NewDefaultPasswordValidatorStrategy(reg validatorDependencies) (*DefaultPasswordValidator, error) {
-	cache, err := ristretto.NewCache(&ristretto.Config[string, int64]{
+	suffixSets, err := ristretto.NewCache(&ristretto.Config[string, suffixSet]{
+		NumCounters:        10 * 10000,      // track ~10k prefixes
+		MaxCost:            2 * 1000 * 1000, // total number of cached suffix entries (~2.5k average-sized prefix sets)
+		BufferItems:        64,
+		IgnoreInternalCost: true,
+	})
+	// sanity check - this should never happen unless above configuration variables are invalid
+	if err != nil {
+		return nil, errors.Wrap(err, "error while setting up validator cache")
+	}
+	verdicts, err := ristretto.NewCache(&ristretto.Config[string, breachVerdict]{
 		NumCounters:        10 * 10000,
-		MaxCost:            60 * 10000, // BCrypt hash size is 60 bytes
+		MaxCost:            100 * 10000, // confirmed verdicts for up to 1M distinct password hashes
 		BufferItems:        64,
 		IgnoreInternalCost: true,
 	})
@@ -91,7 +120,8 @@ func NewDefaultPasswordValidatorStrategy(reg validatorDependencies) (*DefaultPas
 	}
 	return &DefaultPasswordValidator{
 		reg:                       reg,
-		hashes:                    cache,
+		suffixSets:                suffixSets,
+		verdicts:                  verdicts,
 		minIdentifierPasswordDist: 5, maxIdentifierPasswordSubstrThreshold: 0.5,
 	}, nil
 }
@@ -120,60 +150,6 @@ func lcsLength(a, b string) int {
 		}
 	}
 	return greatestLength
-}
-
-func (s *DefaultPasswordValidator) fetch(ctx context.Context, hpw []byte, apiDNSName string) (int64, error) {
-	prefix := fmt.Sprintf("%X", hpw)[0:5]
-	loc := fmt.Sprintf("https://%s/range/%s", apiDNSName, prefix)
-	req, err := retryablehttp.NewRequestWithContext(ctx, "GET", loc, nil)
-	if err != nil {
-		return 0, err
-	}
-	res, err := s.reg.HTTPClient(ctx, httpx.ResilientClientWithConnectionTimeout(time.Second)).Do(req)
-	if err != nil {
-		return 0, errors.Wrapf(ErrNetworkFailure, "%s", err)
-	}
-	defer func() { _ = res.Body.Close() }()
-
-	if res.StatusCode != http.StatusOK {
-		return 0, errors.Wrapf(ErrUnexpectedStatusCode, "%d", res.StatusCode)
-	}
-
-	var thisCount int64
-
-	sc := bufio.NewScanner(res.Body)
-	for sc.Scan() {
-		row := sc.Text()
-		result := strings.Split(strings.TrimSpace(row), ":")
-
-		// We assume a count of 1. HIBP API sometimes responds without the
-		// colon, so we just assume that the leak count is one.
-		//
-		// See https://github.com/ory/kratos/issues/2145
-		count := int64(1)
-		if len(result) == 2 {
-			count, err = strconv.ParseInt(strings.ReplaceAll(result[1], ",", ""), 10, 64)
-			if err != nil {
-				return 0, errors.WithStack(herodot.ErrUpstreamError().WithReasonf("Expected password hash to contain a count formatted as int but got: %s", result[1]))
-			}
-		}
-
-		s.hashes.SetWithTTL(prefix+result[0], count, 1, hashCacheItemTTL)
-		if prefix+result[0] == b20(hpw) {
-			thisCount = count
-		}
-	}
-
-	// A read that fails after the response headers arrived (connection reset,
-	// client timeout, truncated body) is as much a network failure as a failed
-	// request, so it has to be classified as one to stay subject to
-	// ignore_network_errors.
-	if err := sc.Err(); err != nil {
-		return 0, errors.Wrapf(ErrNetworkFailure, "unable to read the response body: %s", err)
-	}
-
-	s.hashes.SetWithTTL(b20(hpw), thisCount, 1, hashCacheItemTTL)
-	return thisCount, nil
 }
 
 func (s *DefaultPasswordValidator) Validate(ctx context.Context, identifier, password string) error {
@@ -218,15 +194,11 @@ func (s *DefaultPasswordValidator) validate(ctx context.Context, identifier, pas
 	}
 	hpw := h.Sum(nil)
 
-	c, ok := s.hashes.Get(b20(hpw))
-	if !ok {
-		var err error
-		c, err = s.fetch(ctx, hpw, passwordPolicyConfig.HaveIBeenPwnedHost)
-		if (errors.Is(err, ErrNetworkFailure) || errors.Is(err, ErrUnexpectedStatusCode)) && passwordPolicyConfig.IgnoreNetworkErrors {
-			return nil
-		} else if err != nil {
-			return err
-		}
+	c, err := s.checkBreaches(ctx, b20(hpw), passwordPolicyConfig.HaveIBeenPwnedHost)
+	if (errors.Is(err, ErrNetworkFailure) || errors.Is(err, ErrUnexpectedStatusCode)) && passwordPolicyConfig.IgnoreNetworkErrors {
+		return nil
+	} else if err != nil {
+		return err
 	}
 
 	//nolint:gosec // disable G115

@@ -175,7 +175,9 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 		_, base := pkg.NewFastRegistryWithMocks(t, configx.WithValue(config.ViperKeyPasswordMaxBreaches, maxBreaches))
 		s, fakeClient := newTestValidator(t, base)
 
-		hibpResp := make(chan string, 1)
+		// Capacity 2: a hit queues a second body for the confirmation flow's
+		// fresh range query before Validate runs.
+		hibpResp := make(chan string, 2)
 		fakeClient.responder = func(req *http.Request) (*http.Response, error) {
 			buffer := bytes.NewBufferString(<-hibpResp)
 			return &http.Response{
@@ -205,18 +207,24 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 			name      string
 			res       func(t *testing.T, hash string) string
 			expectErr error
+			// hit is true when the response contains the password's suffix,
+			// which triggers the false-positive confirmation flow and hence a
+			// second range query for the same prefix.
+			hit bool
 		}{
 			{
 				name: "contains invalid data which is ignored",
 				res: func(t *testing.T, hash string) string {
 					return fmt.Sprintf("%s:2\ninvalid", hash)
 				},
+				hit: true,
 			},
 			{
 				name: "is missing a colon",
 				res: func(t *testing.T, hash string) string {
 					return hash
 				},
+				hit: true,
 			},
 			{
 				name: "contains invalid hash count",
@@ -230,6 +238,7 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 				res: func(t *testing.T, hash string) string {
 					return fmt.Sprintf("%s\n%s:2", hash, hashPw(t, randomPassword(t)))
 				},
+				hit: true,
 			},
 			{
 				name: "response contains no matches",
@@ -248,6 +257,7 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 						maxBreaches+1,
 					)
 				},
+				hit: true,
 			},
 			{
 				name: "contains less than maxBreachesThreshold with a leading comma",
@@ -260,6 +270,7 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 						maxBreaches+1,
 					)
 				},
+				hit: true,
 			},
 			{
 				name: "contains more than maxBreachesThreshold",
@@ -269,12 +280,19 @@ func TestDefaultPasswordValidationStrategy(t *testing.T) {
 				expectErr: text.NewErrorValidationPasswordTooManyBreaches(
 					int64(maxBreaches) + 1, // #nosec G115
 				),
+				hit: true,
 			},
 		} {
 			t.Run(fmt.Sprintf("case=%s/expected err=%s", tc.name, tc.expectErr), func(t *testing.T) {
 				pw := randomPassword(t)
 				hash := hashPw(t, pw)
-				hibpResp <- tc.res(t, hash)
+				body := tc.res(t, hash)
+				hibpResp <- body
+				if tc.hit {
+					// A hit triggers the confirmation flow, which issues a
+					// second, fresh range query for the same prefix.
+					hibpResp <- body
+				}
 
 				err := s.Validate(context.Background(), "", pw)
 				assert.ErrorIs(t, err, tc.expectErr)
