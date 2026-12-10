@@ -1,0 +1,17 @@
+{
+  "root": "/home/dev/feedback/uid80377",
+  "B": "/home/dev/feedback/uid80377",
+  "sha": "3a7dc1954adfa17e166ee4bdacb297aee4e9798d",
+  "wslDistro": "Ubuntu-26.04",
+  "source": {
+    "owner": "ory",
+    "repo": "kratos",
+    "sha": "3a7dc1954adfa17e166ee4bdacb297aee4e9798d"
+  },
+  "fork": {
+    "owner": "RobertaWilde",
+    "repo": "kratos",
+    "cloneUrl": "https://github.com/RobertaWilde/kratos.git"
+  },
+  "at": "2026-12-10T22:54:56.361Z"
+}

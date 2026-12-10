@@ -152,6 +152,54 @@ func TestManagerHTTP(t *testing.T) {
 		})
 	})
 
+	t.Run("case=fetch from request attributes the inactive reason", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := t.Context()
+		req := testhelpers.NewTestHTTPRequest(t, "GET", "/sessions/whoami", nil)
+		_, reg := pkg.NewFastRegistryWithMocks(t,
+			configx.WithValues(testhelpers.DefaultIdentitySchemaConfig("file://./stub/fake-session.schema.json")),
+		)
+
+		newSession := func(t *testing.T) *session.Session {
+			id := identity.Identity{Traits: []byte("{}")}
+			require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(ctx, &id))
+			s, err := testhelpers.NewActiveSession(req, reg, &id, time.Now(), identity.CredentialsTypePassword, identity.AuthenticatorAssuranceLevel1)
+			require.NoError(t, err)
+			require.NoError(t, reg.SessionPersister().UpsertSession(ctx, s))
+			return s
+		}
+
+		fetch := func(t *testing.T, token string) *session.ErrNoActiveSessionFound {
+			r := httptest.NewRequest("GET", "https://example.com/", nil)
+			r.Header.Set("X-Session-Token", token)
+			_, err := reg.SessionManager().FetchFromRequest(ctx, r, session.ExpandNothing, identity.ExpandNothing)
+			var noSess *session.ErrNoActiveSessionFound
+			require.ErrorAs(t, err, &noSess)
+			return noSess
+		}
+
+		t.Run("revoked session", func(t *testing.T) {
+			s := newSession(t)
+			require.NoError(t, reg.SessionPersister().RevokeSessionById(ctx, s.ID))
+			e := fetch(t, s.Token)
+			assert.Equal(t, string(session.InactiveReasonRevoked), e.Details()["inactive_reason"])
+		})
+
+		t.Run("expired session", func(t *testing.T) {
+			s := newSession(t)
+			s.ExpiresAt = time.Now().Add(-time.Hour)
+			require.NoError(t, reg.SessionPersister().UpsertSession(ctx, s))
+			e := fetch(t, s.Token)
+			assert.Equal(t, string(session.InactiveReasonExpired), e.Details()["inactive_reason"])
+		})
+
+		t.Run("unknown token has no reason", func(t *testing.T) {
+			e := fetch(t, "unknown-token")
+			assert.NotContains(t, e.Details(), "inactive_reason")
+		})
+	})
+
 	t.Run("case=cookie settings", func(t *testing.T) {
 		t.Parallel()
 

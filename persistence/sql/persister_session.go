@@ -92,9 +92,11 @@ func (p *Persister) ListSessions(ctx context.Context, active *bool, paginatorOpt
 		q := c.Where("nid = ?", nid)
 		if active != nil {
 			if *active {
-				q.Where("active = ? AND expires_at >= ?", *active, time.Now().UTC())
+				// Keep the predicate in sync with session.Session.IsActive:
+				// a session is active only while expires_at is in the future.
+				q.Where("active = ? AND expires_at > ?", *active, time.Now().UTC())
 			} else {
-				q.Where("(active = ? OR expires_at < ?)", *active, time.Now().UTC())
+				q.Where("(active = ? OR expires_at <= ?)", *active, time.Now().UTC())
 			}
 		}
 
@@ -149,9 +151,11 @@ func (p *Persister) ListSessionsByIdentity(
 		}
 		if active != nil {
 			if *active {
-				q.Where("active = ? AND expires_at >= ?", *active, time.Now().UTC())
+				// Keep the predicate in sync with session.Session.IsActive:
+				// a session is active only while expires_at is in the future.
+				q.Where("active = ? AND expires_at > ?", *active, time.Now().UTC())
 			} else {
-				q.Where("(active = ? OR expires_at < ?)", *active, time.Now().UTC())
+				q.Where("(active = ? OR expires_at <= ?)", *active, time.Now().UTC())
 			}
 		}
 

@@ -282,7 +282,9 @@ func (s *ManagerHTTP) FetchFromRequest(ctx context.Context, r *http.Request, ses
 	trace.SpanFromContext(ctx).AddEvent(events.NewSessionChecked(ctx, se.ID, se.IdentityID))
 
 	if !se.IsActive() {
-		return nil, errors.WithStack(NewErrNoActiveSessionFound())
+		reason := se.InactiveReason(time.Now())
+		trace.SpanFromContext(ctx).AddEvent(events.NewSessionInactive(ctx, se.ID, se.IdentityID, string(reason)))
+		return nil, errors.WithStack(NewErrNoActiveSessionFoundWithReason(reason))
 	}
 
 	return se, nil

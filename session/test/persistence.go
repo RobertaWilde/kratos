@@ -133,6 +133,72 @@ func TestPersister(ctx context.Context, conf *config.Config, p interface {
 			})
 		})
 
+		t.Run("case=concurrent sessions of one identity stay independent", func(t *testing.T) {
+			// Simulates one account signing in on two devices: the second login
+			// must not overwrite the state of the first session.
+			var id identity.Identity
+			require.NoError(t, faker.FakeData(&id))
+			require.NoError(t, p.CreateIdentity(ctx, &id))
+
+			newSession := func(t *testing.T) session.Session {
+				var s session.Session
+				require.NoError(t, faker.FakeData(&s))
+				s.Identity = &id
+				s.IdentityID = id.ID
+				s.Active = true
+				s.ExpiresAt = time.Now().Add(time.Hour).UTC().Round(time.Second)
+				require.NoError(t, p.UpsertSession(ctx, &s))
+				require.NotEqual(t, uuid.Nil, s.ID)
+				return s
+			}
+
+			first := newSession(t)
+			second := newSession(t)
+			require.NotEqual(t, first.ID, second.ID)
+			require.NotEqual(t, first.Token, second.Token)
+
+			actual, err := p.GetSession(ctx, first.ID, session.ExpandNothing)
+			require.NoError(t, err)
+			assert.Equal(t, first.Token, actual.Token)
+			assert.Equal(t, first.LogoutToken, actual.LogoutToken)
+			assert.True(t, actual.Active)
+			assert.EqualValues(t, first.ExpiresAt.Unix(), actual.ExpiresAt.Unix())
+
+			// Refreshing (updating) the second session leaves the first one untouched.
+			second.ExpiresAt = time.Now().Add(2 * time.Hour).UTC().Round(time.Second)
+			require.NoError(t, p.UpsertSession(ctx, &second))
+
+			actual, err = p.GetSession(ctx, first.ID, session.ExpandNothing)
+			require.NoError(t, err)
+			assert.Equal(t, first.Token, actual.Token)
+			assert.True(t, actual.Active)
+			assert.EqualValues(t, first.ExpiresAt.Unix(), actual.ExpiresAt.Unix())
+		})
+
+		t.Run("case=get by id and get by token agree on validity", func(t *testing.T) {
+			// Every read path must report the same validity for the same
+			// session, so that all devices see a consistent expiry decision.
+			var id identity.Identity
+			require.NoError(t, faker.FakeData(&id))
+			require.NoError(t, p.CreateIdentity(ctx, &id))
+
+			var s session.Session
+			require.NoError(t, faker.FakeData(&s))
+			s.Identity = &id
+			s.IdentityID = id.ID
+			s.Active = true
+			s.ExpiresAt = time.Now().Add(-time.Hour).UTC()
+			require.NoError(t, p.UpsertSession(ctx, &s))
+
+			byID, err := p.GetSession(ctx, s.ID, session.ExpandNothing)
+			require.NoError(t, err)
+			byToken, err := p.GetSessionByToken(ctx, s.Token, session.ExpandNothing, identity.ExpandNothing)
+			require.NoError(t, err)
+			assert.False(t, byID.IsActive())
+			assert.Equal(t, byID.IsActive(), byToken.IsActive())
+			assert.Equal(t, session.InactiveReasonExpired, byToken.InactiveReason(time.Now()))
+		})
+
 		t.Run("case=list sessions", func(t *testing.T) {
 			var identity1 identity.Identity
 			require.NoError(t, faker.FakeData(&identity1))

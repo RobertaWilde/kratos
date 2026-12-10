@@ -250,7 +250,16 @@ func (h *Handler) whoami(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Ory-Session-Cache-For", fmt.Sprintf("%d", int64(time.Minute.Seconds())))
 		}
 
-		h.r.Logger().WithRequest(r).WithError(err).Info("No valid session found.")
+		log := h.r.Logger().WithRequest(r).WithError(err)
+		if noSess := new(ErrNoActiveSessionFound); errors.As(err, &noSess) {
+			// Surface why the session was rejected (revoked, expired, identity
+			// disabled) so "kicked out" reports can be attributed from logs.
+			if reason, ok := noSess.Details()["inactive_reason"]; ok {
+				log = log.WithField("inactive_reason", reason)
+			}
+		}
+		log.Info("No valid session found.")
+
 		h.r.Writer().WriteError(w, r, ErrNoSessionFound().WithWrap(err))
 		return
 	}

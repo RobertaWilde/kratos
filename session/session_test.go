@@ -120,6 +120,55 @@ func TestSession(t *testing.T) {
 		assert.False(t, (&session.Session{Active: true}).IsActive())
 	})
 
+	t.Run("case=inactive reason", func(t *testing.T) {
+		now := time.Now()
+
+		active := &session.Session{
+			Active:    true,
+			ExpiresAt: now.Add(time.Hour),
+			Identity:  &identity.Identity{State: identity.StateActive},
+		}
+		assert.Equal(t, session.InactiveReasonNone, active.InactiveReason(now))
+		assert.True(t, active.IsActive())
+
+		revoked := &session.Session{
+			Active:    false,
+			ExpiresAt: now.Add(time.Hour),
+			Identity:  &identity.Identity{State: identity.StateActive},
+		}
+		assert.Equal(t, session.InactiveReasonRevoked, revoked.InactiveReason(now))
+		assert.False(t, revoked.IsActive())
+
+		expired := &session.Session{
+			Active:    true,
+			ExpiresAt: now.Add(-time.Second),
+			Identity:  &identity.Identity{State: identity.StateActive},
+		}
+		assert.Equal(t, session.InactiveReasonExpired, expired.InactiveReason(now))
+		assert.False(t, expired.IsActive())
+
+		disabled := &session.Session{
+			Active:    true,
+			ExpiresAt: now.Add(time.Hour),
+			Identity:  &identity.Identity{State: identity.StateInactive},
+		}
+		assert.Equal(t, session.InactiveReasonIdentityDisabled, disabled.InactiveReason(now))
+		assert.False(t, disabled.IsActive())
+
+		// The order is deterministic: revoked wins over expired, expired wins
+		// over a disabled identity.
+		assert.Equal(t, session.InactiveReasonRevoked, (&session.Session{
+			Active:    false,
+			ExpiresAt: now.Add(-time.Second),
+			Identity:  &identity.Identity{State: identity.StateInactive},
+		}).InactiveReason(now))
+		assert.Equal(t, session.InactiveReasonExpired, (&session.Session{
+			Active:    true,
+			ExpiresAt: now.Add(-time.Second),
+			Identity:  &identity.Identity{State: identity.StateInactive},
+		}).InactiveReason(now))
+	})
+
 	t.Run("case=amr add", func(t *testing.T) {
 		s := session.NewInactiveSession()
 		s.CompletedLoginFor(identity.CredentialsTypeOIDC, identity.AuthenticatorAssuranceLevel1)

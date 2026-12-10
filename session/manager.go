@@ -36,6 +36,19 @@ func NewErrNoActiveSessionFound() *ErrNoActiveSessionFound {
 	}
 }
 
+// NewErrNoActiveSessionFoundWithReason creates a new ErrNoActiveSessionFound
+// that records why the session was rejected in the error details. The public
+// error ID and reason stay identical to NewErrNoActiveSessionFound so clients
+// matching on them are unaffected, while logs and JSON error responses carry
+// the machine-readable `inactive_reason` detail.
+func NewErrNoActiveSessionFoundWithReason(reason InactiveReason) *ErrNoActiveSessionFound {
+	e := NewErrNoActiveSessionFound()
+	if reason != InactiveReasonNone {
+		e.WithDetail("inactive_reason", string(reason))
+	}
+	return e
+}
+
 // NewErrNoCredentialsForSession creates a new NewErrNoCredentialsForSession
 func NewErrNoCredentialsForSession() *ErrNoActiveSessionFound {
 	e := NewErrNoActiveSessionFound()

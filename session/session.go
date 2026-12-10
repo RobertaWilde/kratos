@@ -313,8 +313,47 @@ func (s Session) Declassified() *Session {
 	return &s
 }
 
+// InactiveReason identifies the single condition that makes a session
+// invalid. It allows operators and clients to distinguish why a session was
+// rejected (e.g. revoked by a logout or by a concurrent login through the
+// `revoke_active_sessions` hook, expired, or disabled identity) instead of
+// only seeing a generic "no active session" response.
+type InactiveReason string
+
+const (
+	// InactiveReasonNone means the session is active.
+	InactiveReasonNone InactiveReason = ""
+	// InactiveReasonRevoked means the session was explicitly deactivated
+	// (logout, admin revocation, or a hook such as `revoke_active_sessions`
+	// triggered by a login on another device).
+	InactiveReasonRevoked InactiveReason = "session_revoked"
+	// InactiveReasonExpired means the session's expires_at timestamp has
+	// passed.
+	InactiveReasonExpired InactiveReason = "session_expired"
+	// InactiveReasonIdentityDisabled means the identity owning the session is
+	// not in the active state.
+	InactiveReasonIdentityDisabled InactiveReason = "identity_disabled"
+)
+
+// InactiveReason reports why the session is not active at the given point in
+// time, or InactiveReasonNone if it is active. The checks are evaluated in a
+// fixed order (revoked, expired, identity disabled) so the result is
+// deterministic when several conditions apply.
+func (s *Session) InactiveReason(now time.Time) InactiveReason {
+	switch {
+	case !s.Active:
+		return InactiveReasonRevoked
+	case !s.ExpiresAt.After(now):
+		return InactiveReasonExpired
+	case s.Identity != nil && !s.Identity.IsActive():
+		return InactiveReasonIdentityDisabled
+	default:
+		return InactiveReasonNone
+	}
+}
+
 func (s *Session) IsActive() bool {
-	return s.Active && s.ExpiresAt.After(time.Now()) && (s.Identity == nil || s.Identity.IsActive())
+	return s.InactiveReason(time.Now()) == InactiveReasonNone
 }
 
 func (s *Session) Refresh(ctx context.Context, c lifespanProvider) *Session {

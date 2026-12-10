@@ -36,9 +36,11 @@ const (
 	RegistrationSucceeded    semconv.Event = "RegistrationSucceeded"
 	SessionChanged           semconv.Event = "SessionChanged"
 	SessionChecked           semconv.Event = "SessionChecked"
+	SessionInactive          semconv.Event = "SessionInactive"
 	SessionIssued            semconv.Event = "SessionIssued"
 	SessionLifespanExtended  semconv.Event = "SessionLifespanExtended"
 	SessionRevoked           semconv.Event = "SessionRevoked"
+	SessionsRevokedByHook    semconv.Event = "SessionsRevokedByHook"
 	SessionTokenizedAsJWT    semconv.Event = "SessionTokenizedAsJWT"
 	SettingsFailed           semconv.Event = "SettingsFailed"
 	SettingsSucceeded        semconv.Event = "SettingsSucceeded"
@@ -76,6 +78,9 @@ const (
 	AttributeKeySessionAAL                 semconv.AttributeKey = "SessionAAL"
 	AttributeKeySessionExpiresAt           semconv.AttributeKey = "SessionExpiresAt"
 	AttributeKeySessionID                  semconv.AttributeKey = "SessionID"
+	AttributeKeySessionInactiveReason      semconv.AttributeKey = "SessionInactiveReason"
+	AttributeKeySessionRevokedCount        semconv.AttributeKey = "SessionRevokedCount"
+	AttributeKeyHookName                   semconv.AttributeKey = "HookName"
 	AttributeKeyTokenizedSessionTTL        semconv.AttributeKey = "TokenizedSessionTTL"
 	AttributeKeyWebhookAttemptNumber       semconv.AttributeKey = "WebhookAttemptNumber"
 	AttributeKeyWebhookID                  semconv.AttributeKey = "WebhookID"
@@ -442,6 +447,38 @@ func NewSessionRevoked(ctx context.Context, sessionID, identityID uuid.UUID) (st
 				semconv.AttributesFromContext(ctx),
 				semconv.AttrIdentityID(identityID),
 				attrSessionID(sessionID),
+			)...,
+		)
+}
+
+// NewSessionInactive is emitted when a request presents a session that exists
+// but is not active. The reason attribute distinguishes the trigger (revoked,
+// expired, identity disabled) so kicked-out sessions can be attributed.
+func NewSessionInactive(ctx context.Context, sessionID, identityID uuid.UUID, reason string) (string, trace.EventOption) {
+	return SessionInactive.String(),
+		trace.WithAttributes(
+			append(
+				semconv.AttributesFromContext(ctx),
+				semconv.AttrIdentityID(identityID),
+				attrSessionID(sessionID),
+				otelattr.String(AttributeKeySessionInactiveReason.String(), reason),
+			)...,
+		)
+}
+
+// NewSessionsRevokedByHook is emitted when a self-service hook (e.g.
+// `revoke_active_sessions` after login) deactivates other sessions of the
+// identity, so that users kicked out on their other devices can be traced
+// back to the hook and the session that triggered it.
+func NewSessionsRevokedByHook(ctx context.Context, hook string, count int, identityID, keepSessionID uuid.UUID) (string, trace.EventOption) {
+	return SessionsRevokedByHook.String(),
+		trace.WithAttributes(
+			append(
+				semconv.AttributesFromContext(ctx),
+				semconv.AttrIdentityID(identityID),
+				attrSessionID(keepSessionID),
+				otelattr.String(AttributeKeyHookName.String(), hook),
+				otelattr.Int(AttributeKeySessionRevokedCount.String(), count),
 			)...,
 		)
 }
