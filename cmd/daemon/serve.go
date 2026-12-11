@@ -339,6 +339,16 @@ func courierTask(ctx context.Context, d driver.Registry) func() error {
 	}
 }
 
+func federationLogoutTask(ctx context.Context, d *driver.RegistryDefault) func() error {
+	return func() error {
+		cfg := d.Config().FederationLogout(ctx)
+		if !cfg.Enabled && len(cfg.Targets) == 0 {
+			return nil
+		}
+		return d.FederationWorker(ctx).Run(ctx)
+	}
+}
+
 func ServeAll(d *driver.RegistryDefault) func(cmd *cobra.Command, args []string) error {
 	return func(cmd *cobra.Command, _ []string) error {
 		ctx := cmd.Context()
@@ -362,6 +372,7 @@ func ServeAll(d *driver.RegistryDefault) func(cmd *cobra.Command, args []string)
 			publicSrv,
 			adminSrv,
 			courierTask(ctx, d),
+			federationLogoutTask(ctx, d),
 		}
 		for _, task := range tasks {
 			g.Go(task)

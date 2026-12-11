@@ -1244,6 +1244,64 @@
     }
   },
   "properties": {
+    "federation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enables the federated logout worker that propagates revocation events to configured domains and reconciles missed deliveries."
+        },
+        "propagation_timeout": {
+          "type": "string",
+          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+          "default": "10s",
+          "description": "Maximum expected time for a logout revocation to reach every configured domain."
+        },
+        "dispatch_interval": {
+          "type": "string",
+          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+          "default": "1s"
+        },
+        "reconcile_interval": {
+          "type": "string",
+          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+          "default": "1h"
+        },
+        "retention": {
+          "type": "string",
+          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+          "default": "720h",
+          "description": "How long revocation events and delivery records are retained for replay and reconciliation."
+        },
+        "targets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "endpoint"],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Stable target identifier used in the outbox uniqueness key."
+              },
+              "domain": {
+                "type": "string",
+                "description": "Human-readable domain, for example b.example.com."
+              },
+              "endpoint": {
+                "type": "string",
+                "format": "uri",
+                "description": "Full HTTPS URL of the receiving federated logout endpoint."
+              }
+            }
+          }
+        }
+      }
+    },
     "selfservice": {
       "type": "object",
       "additionalProperties": false,
