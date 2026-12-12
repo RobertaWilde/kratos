@@ -1244,6 +1244,78 @@
     }
   },
   "properties": {
+    "federation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logout": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Starts the federated logout worker that propagates revocation events to configured domains and reconciles missed deliveries."
+            },
+            "propagation_timeout": {
+              "type": "string",
+              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+              "default": "10s",
+              "description": "Maximum expected propagation time for a revocation event to reach every configured domain."
+            },
+            "request_timeout": {
+              "type": "string",
+              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+              "default": "3s",
+              "description": "Timeout for one HTTP delivery attempt to a peer domain or IdP back-channel endpoint."
+            },
+            "dispatch_interval": {
+              "type": "string",
+              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+              "default": "1s",
+              "description": "How often the outbox dispatcher claims due revocation deliveries."
+            },
+            "reconcile_interval": {
+              "type": "string",
+              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+              "default": "1h",
+              "description": "How often retained revocation events are reconciled with configured target outboxes."
+            },
+            "retention": {
+              "type": "string",
+              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+              "default": "720h",
+              "description": "Retention window for revocation events and delivery records. The default is 30 days and covers a seven-day outage with replay margin."
+            },
+            "targets": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["key", "endpoint"],
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Stable target identifier used in the outbox uniqueness key."
+                  },
+                  "domain": {
+                    "type": "string",
+                    "description": "Human-readable domain, for example b.example.com."
+                  },
+                  "endpoint": {
+                    "type": "string",
+                    "format": "uri",
+                    "description": "Full HTTP(S) URL of the receiving revocation endpoint."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "selfservice": {
       "type": "object",
       "additionalProperties": false,

@@ -4,6 +4,7 @@
 package logout
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/ory/x/urlx"
 
 	"github.com/ory/kratos/driver/config"
+	"github.com/ory/kratos/federation"
 	"github.com/ory/kratos/selfservice/errorx"
 	"github.com/ory/kratos/session"
 	"github.com/ory/kratos/x"
@@ -44,6 +46,7 @@ type (
 		session.PersistenceProvider
 		errorx.ManagementProvider
 		config.Provider
+		FederationLogout(ctx context.Context) *federation.Coordinator
 	}
 	HandlerProvider interface {
 		LogoutHandler() *Handler
@@ -238,18 +241,33 @@ func (h *Handler) performNativeLogout(w http.ResponseWriter, r *http.Request) {
 		h.d.Writer().WriteError(w, r, err)
 		return
 	}
-	revoked, err := h.d.SessionPersister().RevokeSessionByToken(r.Context(), p.SessionToken)
+	current, err := h.d.SessionPersister().GetSessionByToken(r.Context(), p.SessionToken, session.ExpandNothing, identity.ExpandNothing)
 	if err != nil {
-		if errors.Is(err, sqlcon.ErrNoRows()) {
+		if errors.Is(err, sqlcon.ErrNoRows()) || errors.Is(err, herodot.ErrNotFound()) {
 			h.d.Writer().WriteError(w, r, errors.WithStack(herodot.ErrForbidden().WithReason("The provided Ory Session Token could not be found, is invalid, or otherwise malformed.")))
 			return
 		}
+		h.d.Writer().WriteError(w, r, err)
+		return
+	}
+	if !current.Active {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 
+	_, err = h.d.FederationLogout(r.Context()).Logout(r.Context(), federation.LogoutRequest{
+		NetworkID:       current.NID,
+		IdentityID:      current.IdentityID,
+		SourceSessionID: current.ID,
+		Reason:          federation.ReasonUserLogout,
+		OriginDomain:    x.RequestURL(r).Hostname(),
+	})
+	if err != nil {
 		h.d.Writer().WriteError(w, r, err)
 		return
 	}
 
-	trace.SpanFromContext(r.Context()).AddEvent(events.NewSessionRevoked(r.Context(), revoked.ID, revoked.IdentityID))
+	trace.SpanFromContext(r.Context()).AddEvent(events.NewSessionRevoked(r.Context(), current.ID, current.IdentityID))
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -332,6 +350,17 @@ func (h *Handler) updateLogoutFlow(w http.ResponseWriter, r *http.Request) {
 
 	if sess.LogoutToken != expected {
 		h.d.SelfServiceErrorManager().Forward(r.Context(), w, r, errors.WithStack(herodot.ErrForbidden().WithReason("Unable to log out because the logout token in the URL query does not match the session cookie.")))
+		return
+	}
+
+	if _, err := h.d.FederationLogout(r.Context()).Logout(r.Context(), federation.LogoutRequest{
+		NetworkID:       sess.NID,
+		IdentityID:      sess.IdentityID,
+		SourceSessionID: sess.ID,
+		Reason:          federation.ReasonUserLogout,
+		OriginDomain:    x.RequestURL(r).Hostname(),
+	}); err != nil {
+		h.d.SelfServiceErrorManager().Forward(r.Context(), w, r, err)
 		return
 	}
 

@@ -26,6 +26,8 @@ import (
 	"github.com/ory/kratos/continuity"
 	"github.com/ory/kratos/courier"
 	"github.com/ory/kratos/driver/config"
+	"github.com/ory/kratos/federation"
+	"github.com/ory/kratos/federation/sqlstore"
 	"github.com/ory/kratos/hash"
 	"github.com/ory/kratos/hydra"
 	"github.com/ory/kratos/identity"
@@ -52,6 +54,7 @@ import (
 	"github.com/ory/kratos/selfservice/strategy/totp"
 	"github.com/ory/kratos/selfservice/strategy/webauthn"
 	"github.com/ory/kratos/session"
+	sessionsync "github.com/ory/kratos/session/sync"
 	"github.com/ory/kratos/x"
 	"github.com/ory/kratos/x/nosurfx"
 	"github.com/ory/kratos/x/transaction"
@@ -155,6 +158,11 @@ type RegistryDefault struct {
 	selfserviceRecoveryExecutor     *recovery.HookExecutor
 
 	selfserviceLogoutHandler *logout.Handler
+	federationLogout         *federation.Coordinator
+	federationHandler        *federation.Handler
+	federationWorker         *federation.Worker
+	sessionSyncHub           *sessionsync.Hub
+	sessionSyncHandler       *sessionsync.Handler
 
 	selfserviceStrategies            []any
 	replacementSelfserviceStrategies []NewStrategy
@@ -185,10 +193,20 @@ func (m *RegistryDefault) RegisterPublicRoutes(ctx context.Context, router *http
 	m.LoginHandler().RegisterPublicRoutes(router)
 	m.RegistrationHandler().RegisterPublicRoutes(router)
 	m.LogoutHandler().RegisterPublicRoutes(router)
+	if m.nosurf != nil {
+		m.CSRFHandler().IgnorePath(federation.RouteRevocationEvents)
+	}
+	router.POST(federation.RouteRevocationEvents, m.FederationHandler().ServeHTTP)
 	m.SettingsHandler().RegisterPublicRoutes(router)
 	m.IdentityHandler().RegisterPublicRoutes(router)
 	m.CourierHandler().RegisterPublicRoutes(router)
 	m.SessionHandler().RegisterPublicRoutes(router)
+	if m.nosurf != nil {
+		m.CSRFHandler().IgnoreGlob(sessionsync.RouteState)
+		m.CSRFHandler().IgnoreGlob(sessionsync.RouteEvents)
+		m.CSRFHandler().IgnoreGlob(sessionsync.RouteClient)
+	}
+	m.SessionSyncHandler().RegisterPublicRoutes(router)
 	m.SelfServiceErrorHandler().RegisterPublicRoutes(router)
 	m.SchemaHandler().RegisterPublicRoutes(router)
 
@@ -277,6 +295,74 @@ func (m *RegistryDefault) LogoutHandler() *logout.Handler {
 		m.selfserviceLogoutHandler = logout.NewHandler(m)
 	}
 	return m.selfserviceLogoutHandler
+}
+
+func (m *RegistryDefault) FederationLogout(ctx context.Context) *federation.Coordinator {
+	if m.federationLogout == nil {
+		cfg := m.Config().FederationLogout(ctx)
+		secrets := m.Config().SecretsDefault(ctx)
+		validSecrets := make([][]byte, 0, len(secrets))
+		for _, secret := range secrets {
+			if len(secret) > 0 {
+				validSecrets = append(validSecrets, secret)
+			}
+		}
+		if len(validSecrets) == 0 {
+			m.Logger().Error("Federated logout HMAC secrets are empty; using an ephemeral key. Configure a shared secrets.default value before enabling cross-domain propagation.")
+			validSecrets = [][]byte{[]byte(uuid.Must(uuid.NewV4()).String())}
+		}
+		keyring, err := federation.NewHMACKeyring("default", validSecrets)
+		if err != nil {
+			m.Logger().WithError(err).Error("Unable to initialize federated logout signing keyring")
+		}
+		options := []federation.Option{
+			federation.WithPolicy(cfg.Policy()),
+			federation.WithClock(m.Clock().Now),
+			federation.WithTargets(func(ctx context.Context) []federation.Target {
+				return m.Config().FederationLogoutTargets(ctx)
+			}),
+			federation.WithRevocationListener(func(_ context.Context, notice federation.RevocationNotice) {
+				m.SessionSyncHub().Revoke(notice.IdentityID, string(notice.Reason))
+			}),
+		}
+		if keyring != nil {
+			options = append(options, federation.WithSigner(keyring), federation.WithVerifier(keyring))
+		}
+		m.federationLogout = federation.NewCoordinator(sqlstore.New(m.persister), m.persister, options...)
+	}
+	return m.federationLogout
+}
+
+func (m *RegistryDefault) FederationHandler() *federation.Handler {
+	if m.federationHandler == nil {
+		m.federationHandler = federation.NewHandler(m.FederationLogout(context.Background()))
+	}
+	return m.federationHandler
+}
+
+func (m *RegistryDefault) FederationWorker(ctx context.Context) *federation.Worker {
+	if m.federationWorker == nil {
+		policy := m.Config().FederationLogout(ctx).Policy()
+		sender := federation.NewHTTPSender(policy.RequestTimeout)
+		m.federationWorker = federation.NewWorker(m.FederationLogout(ctx), sender, func(_ context.Context, err error) {
+			m.Logger().WithError(err).Error("Federated logout propagation worker encountered an error")
+		})
+	}
+	return m.federationWorker
+}
+
+func (m *RegistryDefault) SessionSyncHub() *sessionsync.Hub {
+	if m.sessionSyncHub == nil {
+		m.sessionSyncHub = sessionsync.NewHub()
+	}
+	return m.sessionSyncHub
+}
+
+func (m *RegistryDefault) SessionSyncHandler() *sessionsync.Handler {
+	if m.sessionSyncHandler == nil {
+		m.sessionSyncHandler = sessionsync.NewHandler(m.SessionManager(), m.SessionSyncHub(), m.Logger())
+	}
+	return m.sessionSyncHandler
 }
 
 func (m *RegistryDefault) HealthHandler(_ context.Context) *healthx.Handler {
